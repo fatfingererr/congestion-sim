@@ -1,6 +1,6 @@
 # CongestionSim
 
-**English** | [中文]()
+**English** | [中文](https://github.com/fatfingererr/congestion-sim?tab=readme-ov-file#擁堵模擬測試)
 
 <div align="center" style="margin:1rem 0;">
   <img src="./assets/logo.png" alt="congestion-sim logo" style="display:block; margin:0 auto;"/>
