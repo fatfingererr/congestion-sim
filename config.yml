@@ -2,7 +2,7 @@
 # TCP/KCP Network Congestion Benchmark System Configuration
 
 # Test timing parameters
-duration_sec: 60          # Main test duration in seconds
+duration_sec: 15          # Main test duration in seconds (3 minutes)
 warmup_sec: 10            # Warmup period before measurements start
 cooldown_sec: 5           # Cooldown period after test ends
 
@@ -12,8 +12,8 @@ target_goodput_mbps: 20.0 # Target application layer throughput in Mbps
 rtt_probe_interval_ms: 100 # Interval between RTT probe packets in milliseconds
 
 # Network configuration
-server_port: 9000         # Server listening port
-relay_port: 9001          # Relay (NetEm) port
+server_port: 9010         # Server listening port
+relay_port: 9011          # Relay (NetEm) port
 client_bind_port: 0       # Client bind port (0 for random)
 
 # KCP protocol configuration
