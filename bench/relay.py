@@ -101,8 +101,17 @@ class NetEmRelay:
         if not self._running:
             return
 
-        self._running = False
         self.logger.info("Stopping relay server")
+
+        # Set running to False to stop accepting new packets
+        self._running = False
+
+        # Give time for delayed packets to be sent (up to 2x max delay)
+        # This prevents socket.send() errors from pending delayed packets
+        max_delay_sec = (self.delay_ms * 2) / 1000.0
+        if max_delay_sec > 0:
+            self.logger.debug(f"Waiting {max_delay_sec:.3f}s for delayed packets to complete")
+            await asyncio.sleep(min(max_delay_sec, 0.5))  # Cap at 500ms
 
         # Close all connections gracefully
         for conn in self._connections.copy():
@@ -315,22 +324,22 @@ class NetEmRelay:
 
 class UDPRelayProtocol(asyncio.DatagramProtocol):
     """UDP protocol handler for the relay."""
-    
+
     def __init__(self, relay: NetEmRelay):
         self.relay = relay
         self.transport = None
         self.server_transport = None
         self.client_addrs = {}  # Map server responses back to clients
-        
+
     def connection_made(self, transport):
         """Called when UDP socket is ready."""
         self.transport = transport
         self.relay.logger.debug("UDP relay protocol ready")
-    
+
     def datagram_received(self, data: bytes, addr: Tuple[str, int]) -> None:
         """Handle received UDP datagram."""
         asyncio.create_task(self._handle_datagram(data, addr))
-    
+
     async def _handle_datagram(self, data: bytes, addr: Tuple[str, int]) -> None:
         """Handle UDP datagram with async processing."""
         # Determine direction based on address
@@ -343,22 +352,27 @@ class UDPRelayProtocol(asyncio.DatagramProtocol):
             # Data from client
             direction = "client_to_server"
             self.client_addrs[addr] = time.time()  # Track client
-        
+
         # Apply network emulation
         forwarded_data = await self.relay._forward_udp_data(data, addr, direction)
-        
-        if forwarded_data is not None:
-            if direction == "client_to_server":
-                # Forward to server
-                self.transport.sendto(forwarded_data, self.relay.server_addr)
-            else:
-                # Forward to all known clients (simplified)
-                for client_addr in list(self.client_addrs.keys()):
-                    # Remove old clients (> 30 seconds)
-                    if time.time() - self.client_addrs[client_addr] > 30:
-                        del self.client_addrs[client_addr]
-                    else:
-                        self.transport.sendto(forwarded_data, client_addr)
+
+        # Check if relay is still running before sending
+        if forwarded_data is not None and self.relay._running:
+            try:
+                if direction == "client_to_server":
+                    # Forward to server
+                    self.transport.sendto(forwarded_data, self.relay.server_addr)
+                else:
+                    # Forward to all known clients (simplified)
+                    for client_addr in list(self.client_addrs.keys()):
+                        # Remove old clients (> 30 seconds)
+                        if time.time() - self.client_addrs[client_addr] > 30:
+                            del self.client_addrs[client_addr]
+                        else:
+                            self.transport.sendto(forwarded_data, client_addr)
+            except (OSError, RuntimeError):
+                # Suppress errors when transport is closing
+                pass
 
 
 async def create_relay(
