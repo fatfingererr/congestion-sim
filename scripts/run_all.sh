@@ -160,24 +160,25 @@ build_command() {
     cmd="$cmd --out-csv $CSV_FILE"
     cmd="$cmd --out-md $MD_FILE"
     cmd="$cmd --out-excel $EXCEL_FILE"
-    
+    cmd="$cmd --pcap-dir ${RUN_DIR}/raw_pcaps"
+
     # Add filtering options if specified
     if [ -n "$ONLY_PROTOS" ]; then
         cmd="$cmd --only-protos $ONLY_PROTOS"
     fi
-    
+
     if [ -n "$ONLY_DELAYS" ]; then
         cmd="$cmd --only-delays $ONLY_DELAYS"
     fi
-    
+
     if [ -n "$ONLY_LOSSES" ]; then
         cmd="$cmd --only-losses $ONLY_LOSSES"
     fi
-    
+
     if [ -n "$REPEAT" ]; then
         cmd="$cmd --repeat $REPEAT"
     fi
-    
+
     echo "$cmd"
 }
 
