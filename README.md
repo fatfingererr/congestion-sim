@@ -121,12 +121,13 @@ matrix:
 # 啟動虛擬環境
 source venv/bin/activate
 
-# 執行完整測試矩陣
-./scripts/run_all.sh
+# 用 root 執行完整測試矩陣
+sudo -E ./scripts/run_all.sh
 
 # 或直接執行協調器
 python -m bench.orchestrator --config config.yml
 ```
+
 
 ### 4. 檢視結果
 結果會儲存在 `results/` 下的時間戳記目錄中：
