@@ -179,22 +179,22 @@ class TestOrchestrator:
             
             # Step 4: Start CPU monitoring
             await self._start_cpu_monitoring()
-            
-            # Step 5: Warmup period
+
+            # Step 5: Start client traffic (before warmup)
+            await self._start_client(scenario, relay_port)
+
+            # Step 6: Warmup period (let TCP stabilize)
             self.logger.info(f"Warmup period: {self.config.warmup_sec}s")
             warmup_start = time.time()
             await asyncio.sleep(self.config.warmup_sec)
             warmup_end = time.time()
-            
-            # Step 6: Start client traffic
-            await self._start_client(scenario, relay_port)
-            
+
             # Step 7: Main test period
             self.logger.info(f"Main test period: {self.config.duration_sec}s")
             test_start = time.time()
             await asyncio.sleep(self.config.duration_sec)
             test_end = time.time()
-            
+
             # Step 8: Cooldown period
             self.logger.info(f"Cooldown period: {self.config.cooldown_sec}s")
             await asyncio.sleep(self.config.cooldown_sec)
@@ -356,8 +356,12 @@ class TestOrchestrator:
         """Stop network relay."""
         if self._relay:
             self.logger.info("Stopping relay")
-            await self._relay.stop()
-            self._relay = None
+            try:
+                await self._relay.stop()
+            except Exception as e:
+                self.logger.debug(f"Error stopping relay: {e}")
+            finally:
+                self._relay = None
     
     def _get_pcap_filename(self, scenario: TestScenario, test_id: str) -> str:
         """Generate pcap filename for scenario."""
@@ -448,30 +452,53 @@ class TestOrchestrator:
     
     async def _cleanup_scenario_components(self) -> None:
         """Clean up components after scenario."""
+        # Stop client
         if self._client:
-            await self._client.disconnect()
-            self._client = None
-        
+            try:
+                await self._client.disconnect()
+            except Exception as e:
+                self.logger.debug(f"Error stopping client: {e}")
+            finally:
+                self._client = None
+
+        # Stop CPU monitor
         if self._cpu_monitor:
-            await self._cpu_monitor.stop_monitoring()
-            self._cpu_monitor = None
-        
+            try:
+                await self._cpu_monitor.stop_monitoring()
+            except Exception as e:
+                self.logger.debug(f"Error stopping CPU monitor: {e}")
+            finally:
+                self._cpu_monitor = None
+
+        # Stop capture
         if self._capture:
-            await self._capture.stop_capture()
-            self._capture = None
-        
+            try:
+                await self._capture.stop_capture()
+            except Exception as e:
+                self.logger.debug(f"Error stopping capture: {e}")
+            finally:
+                self._capture = None
+
+        # Stop relay
         if self._relay:
-            await self._relay.stop()
-            self._relay = None
+            try:
+                await self._relay.stop()
+            except Exception as e:
+                self.logger.debug(f"Error stopping relay: {e}")
+            finally:
+                self._relay = None
     
     async def _cleanup_all(self) -> None:
         """Clean up all components."""
         await self._cleanup_scenario_components()
-        
+
         # Stop all servers
-        for protocol, server in self._servers.items():
-            self.logger.info(f"Stopping {protocol.value} server")
-            await server.stop()
+        for protocol, server in list(self._servers.items()):
+            try:
+                self.logger.info(f"Stopping {protocol.value} server")
+                await server.stop()
+            except Exception as e:
+                self.logger.debug(f"Error stopping {protocol.value} server: {e}")
         self._servers.clear()
     
     async def stop(self) -> None:

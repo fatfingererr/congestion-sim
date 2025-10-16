@@ -100,22 +100,39 @@ class NetEmRelay:
         """Stop the relay server."""
         if not self._running:
             return
-        
+
         self._running = False
         self.logger.info("Stopping relay server")
-        
-        # Close all connections
+
+        # Close all connections gracefully
         for conn in self._connections.copy():
-            if hasattr(conn, 'close'):
-                conn.close()
-                await conn.wait_closed()
-        
+            try:
+                if hasattr(conn, 'close'):
+                    conn.close()
+                    # Give a short timeout for graceful close
+                    try:
+                        await asyncio.wait_for(conn.wait_closed(), timeout=0.5)
+                    except asyncio.TimeoutError:
+                        self.logger.debug("Connection close timeout, forcing close")
+            except Exception as e:
+                self.logger.debug(f"Error closing connection: {e}")
+
+        self._connections.clear()
+
         # Close server
         if self._server:
-            self._server.close()
-            if hasattr(self._server, 'wait_closed'):
-                await self._server.wait_closed()
-        
+            try:
+                self._server.close()
+                if hasattr(self._server, 'wait_closed'):
+                    await asyncio.wait_for(self._server.wait_closed(), timeout=1.0)
+            except Exception as e:
+                self.logger.debug(f"Error closing server: {e}")
+            finally:
+                self._server = None
+
+        # Add a small delay to ensure port is released
+        await asyncio.sleep(0.1)
+
         self.logger.info("Relay server stopped")
     
     def get_stats(self) -> Dict[str, Any]:
@@ -181,24 +198,30 @@ class NetEmRelay:
         
         except Exception as e:
             self.logger.error(f"Error handling TCP client {client_addr}: {e}")
-        
+
         finally:
             # Clean up connections
             self._connections.discard(writer)
             if 'server_writer' in locals():
                 self._connections.discard(server_writer)
-                server_writer.close()
-                await server_writer.wait_closed()
-            
-            writer.close()
-            await writer.wait_closed()
-            
+                try:
+                    server_writer.close()
+                    await asyncio.wait_for(server_writer.wait_closed(), timeout=0.5)
+                except (asyncio.TimeoutError, ConnectionResetError, BrokenPipeError):
+                    pass
+
+            try:
+                writer.close()
+                await asyncio.wait_for(writer.wait_closed(), timeout=0.5)
+            except (asyncio.TimeoutError, ConnectionResetError, BrokenPipeError):
+                pass
+
             self.logger.debug(f"TCP connection from {client_addr} closed")
     
     async def _forward_tcp_data(
-        self, 
-        reader: asyncio.StreamReader, 
-        writer: asyncio.StreamWriter, 
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
         direction: str
     ) -> None:
         """Forward TCP data with network emulation."""
@@ -207,37 +230,46 @@ class NetEmRelay:
                 data = await reader.read(4096)
                 if not data:
                     break
-                
+
                 # Apply packet loss
                 if self._should_drop_packet():
                     self.stats.packets_dropped += 1
                     self.stats.bytes_dropped += len(data)
                     continue
-                
+
                 # Apply delay and jitter
                 delay = self._calculate_delay()
                 if delay > 0:
                     await asyncio.sleep(delay)
-                
+
+                # Check if we're still running after delay
+                if not self._running:
+                    break
+
                 # Forward data
                 writer.write(data)
                 await writer.drain()
-                
+
                 # Update statistics
                 self.stats.packets_forwarded += 1
                 self.stats.bytes_forwarded += len(data)
-                
+
                 if direction == "client_to_server":
                     self.stats.client_to_server_packets += 1
                     self.stats.client_to_server_bytes += len(data)
                 else:
                     self.stats.server_to_client_packets += 1
                     self.stats.server_to_client_bytes += len(data)
-            
+
             except asyncio.CancelledError:
                 break
+            except (ConnectionResetError, BrokenPipeError):
+                # Normal during shutdown
+                self.logger.debug(f"Connection closed during {direction} forwarding")
+                break
             except Exception as e:
-                self.logger.error(f"Error forwarding TCP data ({direction}): {e}")
+                if self._running:
+                    self.logger.error(f"Error forwarding TCP data ({direction}): {e}")
                 break
     
     async def _forward_udp_data(self, data: bytes, addr: Tuple[str, int], direction: str) -> None:
