@@ -82,6 +82,8 @@ class TrafficClient:
         # Connection objects
         self._tcp_reader = None
         self._tcp_writer = None
+        self._tcp_probe_reader = None  # Separate connection for probes
+        self._tcp_probe_writer = None
         self._udp_transport = None
         self._udp_protocol = None
         self._kcp_adapter = None
@@ -94,10 +96,14 @@ class TrafficClient:
         self._data_task = None
         self._probe_task = None
         self._recv_task = None
+        self._probe_recv_task = None  # Separate task for probe responses
         
         # RTT tracking
         self._next_probe_seq = 1
         self._pending_probes: Dict[int, float] = {}  # seq -> send_time
+
+        # TCP receive buffer for message framing
+        self._tcp_recv_buffer = b''
         
         # Rate limiting for data traffic
         self._target_interval = self._calculate_send_interval()
@@ -138,7 +144,12 @@ class TrafficClient:
     
     async def _connect_tcp(self) -> None:
         """Establish TCP connection."""
+        # Data connection
         self._tcp_reader, self._tcp_writer = await asyncio.open_connection(
+            self.server_addr[0], self.server_addr[1]
+        )
+        # Separate probe connection
+        self._tcp_probe_reader, self._tcp_probe_writer = await asyncio.open_connection(
             self.server_addr[0], self.server_addr[1]
         )
     
@@ -176,12 +187,16 @@ class TrafficClient:
         
         self._running = True
         self.logger.info("Starting traffic generation")
-        
+
         # Start traffic generation tasks
         self._data_task = asyncio.create_task(self._data_stream_loop())
         self._probe_task = asyncio.create_task(self._rtt_probe_loop())
         self._recv_task = asyncio.create_task(self._receive_loop())
-        
+
+        # For TCP, add separate probe receive task
+        if self.protocol == Protocol.TCP:
+            self._probe_recv_task = asyncio.create_task(self._probe_receive_loop())
+
         self.logger.info("Traffic generation started")
     
     async def stop_traffic(self) -> None:
@@ -193,7 +208,7 @@ class TrafficClient:
         self.logger.info("Stopping traffic generation")
         
         # Cancel tasks
-        for task in [self._data_task, self._probe_task, self._recv_task]:
+        for task in [self._data_task, self._probe_task, self._recv_task, self._probe_recv_task]:
             if task:
                 task.cancel()
                 try:
@@ -217,10 +232,14 @@ class TrafficClient:
         if self._tcp_writer:
             self._tcp_writer.close()
             await self._tcp_writer.wait_closed()
-        
+
+        if self._tcp_probe_writer:
+            self._tcp_probe_writer.close()
+            await self._tcp_probe_writer.wait_closed()
+
         if self._udp_transport:
             self._udp_transport.close()
-        
+
         self._connected = False
         self.logger.info("Disconnected from server")
     
@@ -254,32 +273,41 @@ class TrafficClient:
                 # Create RTT probe packet
                 seq = self._next_probe_seq
                 self._next_probe_seq += 1
-                
+
                 send_time = time.time()
-                
+
                 # Probe format: 'P' + sequence (4 bytes) + timestamp (8 bytes)
                 probe_data = struct.pack('!cIQ', b'P', seq, int(send_time * 1_000_000))
-                
-                # Send probe
-                await self._send_data(probe_data)
-                
+
+                # Send probe on separate connection for TCP
+                if self.protocol == Protocol.TCP:
+                    if self._tcp_probe_writer:
+                        # Add length prefix for TCP framing
+                        length = len(probe_data)
+                        framed_data = struct.pack('!H', length) + probe_data
+                        self._tcp_probe_writer.write(framed_data)
+                        await self._tcp_probe_writer.drain()
+                else:
+                    # For KCP, use regular send path (UDP doesn't have HOL blocking)
+                    await self._send_data(probe_data)
+
                 # Track pending probe
                 self._pending_probes[seq] = send_time
-                
+
                 # Update statistics
                 self.stats.probe_bytes_sent += len(probe_data)
                 self.stats.probe_packets_sent += 1
-                
+
                 # Clean up old pending probes (timeout after 5 seconds)
                 cutoff_time = send_time - 5.0
                 old_seqs = [s for s, t in self._pending_probes.items() if t < cutoff_time]
                 for seq in old_seqs:
                     del self._pending_probes[seq]
                     self.stats.timeouts += 1
-                
+
                 # Wait for next probe interval
                 await asyncio.sleep(self.config.rtt_probe_interval_ms / 1000.0)
-        
+
         except asyncio.CancelledError:
             self.logger.debug("RTT probe loop cancelled")
         except Exception as e:
@@ -292,23 +320,70 @@ class TrafficClient:
             while self._running:
                 # Receive data
                 data = await self._receive_data()
-                
+
                 if not data:
                     await asyncio.sleep(0.001)  # Small delay to prevent busy waiting
                     continue
-                
+
                 # Process received data
-                if data.startswith(b'P'):
-                    # RTT probe response
-                    await self._handle_probe_response(data)
-                else:
-                    # Data response
+                # For TCP, only data responses on data connection
+                # For KCP, both data and probes on same channel
+                if self.protocol == Protocol.TCP:
+                    # Data response only
                     await self._handle_data_response(data)
-        
+                else:
+                    # KCP: check if it's probe or data
+                    if data.startswith(b'P'):
+                        # RTT probe response
+                        await self._handle_probe_response(data)
+                    else:
+                        # Data response
+                        await self._handle_data_response(data)
+
         except asyncio.CancelledError:
             self.logger.debug("Receive loop cancelled")
         except Exception as e:
             self.logger.error(f"Error in receive loop: {e}")
+            self.stats.errors += 1
+
+    async def _probe_receive_loop(self) -> None:
+        """Separate receive loop for TCP probe responses."""
+        tcp_probe_recv_buffer = b''
+
+        try:
+            while self._running:
+                if not self._tcp_probe_reader:
+                    await asyncio.sleep(0.001)
+                    continue
+
+                try:
+                    # Read and buffer data
+                    chunk = await asyncio.wait_for(self._tcp_probe_reader.read(4096), timeout=0.01)
+                    if chunk:
+                        tcp_probe_recv_buffer += chunk
+
+                    # Try to extract a complete message
+                    if len(tcp_probe_recv_buffer) >= 2:
+                        # Read length prefix
+                        msg_length = struct.unpack('!H', tcp_probe_recv_buffer[:2])[0]
+
+                        # Check if we have the complete message
+                        if len(tcp_probe_recv_buffer) >= 2 + msg_length:
+                            # Extract message
+                            message = tcp_probe_recv_buffer[2:2+msg_length]
+                            # Remove message from buffer
+                            tcp_probe_recv_buffer = tcp_probe_recv_buffer[2+msg_length:]
+
+                            # Process probe response
+                            await self._handle_probe_response(message)
+
+                except asyncio.TimeoutError:
+                    pass
+
+        except asyncio.CancelledError:
+            self.logger.debug("Probe receive loop cancelled")
+        except Exception as e:
+            self.logger.error(f"Error in probe receive loop: {e}")
             self.stats.errors += 1
     
     async def _handle_probe_response(self, data: bytes) -> None:
@@ -356,7 +431,10 @@ class TrafficClient:
         """Send data using the appropriate protocol."""
         if self.protocol == Protocol.TCP:
             if self._tcp_writer:
-                self._tcp_writer.write(data)
+                # Add length prefix for TCP framing: 2 bytes for length + data
+                length = len(data)
+                framed_data = struct.pack('!H', length) + data
+                self._tcp_writer.write(framed_data)
                 await self._tcp_writer.drain()
         else:  # KCP protocols
             if self._kcp_adapter and self._kcp_adapter._kcp_instance:
@@ -370,8 +448,25 @@ class TrafficClient:
         if self.protocol == Protocol.TCP:
             if self._tcp_reader:
                 try:
-                    data = await asyncio.wait_for(self._tcp_reader.read(4096), timeout=0.01)
-                    return data
+                    # Read and buffer data
+                    chunk = await asyncio.wait_for(self._tcp_reader.read(4096), timeout=0.01)
+                    if chunk:
+                        self._tcp_recv_buffer += chunk
+
+                    # Try to extract a complete message
+                    if len(self._tcp_recv_buffer) >= 2:
+                        # Read length prefix
+                        msg_length = struct.unpack('!H', self._tcp_recv_buffer[:2])[0]
+
+                        # Check if we have the complete message
+                        if len(self._tcp_recv_buffer) >= 2 + msg_length:
+                            # Extract message
+                            message = self._tcp_recv_buffer[2:2+msg_length]
+                            # Remove message from buffer
+                            self._tcp_recv_buffer = self._tcp_recv_buffer[2+msg_length:]
+                            return message
+
+                    return None
                 except asyncio.TimeoutError:
                     return None
         else:  # KCP protocols
