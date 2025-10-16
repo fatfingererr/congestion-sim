@@ -39,14 +39,16 @@ class TestOrchestrator:
     client traffic generation, packet capture, and metrics collection.
     """
     
-    def __init__(self, config: TestConfig):
+    def __init__(self, config: TestConfig, pcap_dir: Optional[str] = None):
         """
         Initialize test orchestrator.
-        
+
         Args:
             config: Test configuration
+            pcap_dir: Directory for pcap files (default: results/raw_pcaps)
         """
         self.config = config
+        self.pcap_dir = pcap_dir or "results/raw_pcaps"
         self.logger = logging.getLogger("orchestrator")
         
         # Test suite for collecting results
@@ -237,26 +239,36 @@ class TestOrchestrator:
     
     async def _ensure_server_running(self, protocol: Protocol) -> None:
         """Ensure server is running for the specified protocol."""
-        if protocol in self._servers:
+        # For KCP protocols, use a shared key since they share the same UDP port
+        server_key = protocol
+        if protocol in (Protocol.KCP_NORMAL, Protocol.KCP_FAST):
+            # KCP protocols share the same UDP server
+            server_key = 'KCP'
+            # Check if any KCP server is already running
+            if 'KCP' in self._servers:
+                self.logger.debug(f"{protocol.value} using existing KCP server")
+                return
+
+        if server_key in self._servers:
             return  # Server already running
-        
+
         self.logger.info(f"Starting {protocol.value} server")
-        
+
         if protocol == Protocol.TCP:
             server = await create_tcp_server(
                 host='127.0.0.1',
                 port=self.config.server_port
             )
         else:  # KCP protocols
-            mode = 'NORMAL' if protocol == Protocol.KCP_NORMAL else 'FAST'
+            # Create KCP server in NORMAL mode (both modes can connect to it)
             server = await create_kcp_server(
                 host='127.0.0.1',
                 port=self.config.server_port,
                 config=self.config.kcp,
-                mode=mode
+                mode='NORMAL'
             )
-        
-        self._servers[protocol] = server
+
+        self._servers[server_key] = server
         self.logger.info(f"{protocol.value} server started on port {self.config.server_port}")
     
     async def _start_relay(self, scenario: TestScenario, relay_port: int) -> None:
@@ -367,7 +379,7 @@ class TestOrchestrator:
         """Generate pcap filename for scenario."""
         timestamp = format_timestamp()
         filename = f"{scenario.get_scenario_id()}_{timestamp}_{test_id[:8]}.pcap"
-        return str(Path("results/raw_pcaps") / filename)
+        return str(Path(self.pcap_dir) / filename)
     
     async def _calculate_scenario_result(
         self,
@@ -493,12 +505,15 @@ class TestOrchestrator:
         await self._cleanup_scenario_components()
 
         # Stop all servers
-        for protocol, server in list(self._servers.items()):
+        for server_key, server in list(self._servers.items()):
             try:
-                self.logger.info(f"Stopping {protocol.value} server")
+                # Handle both Protocol enum and string keys (e.g., 'KCP')
+                server_name = server_key.value if hasattr(server_key, 'value') else server_key
+                self.logger.info(f"Stopping {server_name} server")
                 await server.stop()
             except Exception as e:
-                self.logger.debug(f"Error stopping {protocol.value} server: {e}")
+                server_name = server_key.value if hasattr(server_key, 'value') else server_key
+                self.logger.debug(f"Error stopping {server_name} server: {e}")
         self._servers.clear()
     
     async def stop(self) -> None:
@@ -525,7 +540,8 @@ async def main():
     parser.add_argument('--out-csv', help='Output CSV file')
     parser.add_argument('--out-md', help='Output Markdown file')
     parser.add_argument('--out-excel', help='Output Excel file')
-    
+    parser.add_argument('--pcap-dir', help='Directory for pcap files (default: results/raw_pcaps)')
+
     args = parser.parse_args()
     
     # Set up logging
@@ -551,12 +567,13 @@ async def main():
             sys.exit(1)
         
         # Ensure output directories exist
-        ensure_directory("results/raw_pcaps")
+        pcap_dir = args.pcap_dir or "results/raw_pcaps"
+        ensure_directory(pcap_dir)
         ensure_directory("results/logs")
         ensure_directory("results/csv")
-        
+
         # Create and run orchestrator
-        orchestrator = TestOrchestrator(config)
+        orchestrator = TestOrchestrator(config, pcap_dir=pcap_dir)
         
         for repeat in range(args.repeat):
             if args.repeat > 1:
