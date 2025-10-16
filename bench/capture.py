@@ -159,14 +159,17 @@ class PacketCapture:
         """Start packet capture."""
         if self._capturing:
             return
-        
+
         # Check permissions
         has_permission, error_msg = check_pcap_permissions()
         if not has_permission:
-            raise PermissionError(f"Insufficient permissions for packet capture: {error_msg}")
-        
+            self.logger.warning(f"Insufficient permissions for packet capture: {error_msg}")
+            self.logger.warning("Continuing without packet capture - wire bytes will be estimated")
+            return  # Continue without capture instead of raising error
+
         if not SCAPY_AVAILABLE:
-            raise ImportError("Scapy not available - cannot capture packets")
+            self.logger.warning("Scapy not available - continuing without packet capture")
+            return  # Continue without capture instead of raising error
         
         self._capturing = True
         self.stats.start_time = time.time()
