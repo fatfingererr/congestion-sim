@@ -8,6 +8,7 @@ received data, supporting multiple concurrent clients.
 import asyncio
 import logging
 import time
+import struct
 from typing import Optional, Dict, Any, Set
 from dataclasses import dataclass
 
@@ -91,54 +92,74 @@ class TCPEchoServer:
     async def _handle_client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         """
         Handle a client connection.
-        
+
         Args:
             reader: Stream reader for receiving data
             writer: Stream writer for sending data
         """
         client_addr = writer.get_extra_info('peername')
         self.logger.debug(f"New connection from {client_addr}")
-        
+
         # Update connection statistics
         self.stats.connections_accepted += 1
         self.stats.connections_active += 1
         self._connections.add(writer)
-        
+
+        # Buffer for message framing
+        recv_buffer = b''
+
         try:
             while self._running:
                 # Read data from client
-                data = await reader.read(4096)
-                
-                if not data:
+                chunk = await reader.read(4096)
+
+                if not chunk:
                     # Client disconnected
                     break
-                
-                # Update receive statistics
-                self.stats.bytes_received += len(data)
-                self.stats.messages_received += 1
-                
-                # Echo data back to client
-                writer.write(data)
-                await writer.drain()
-                
-                # Update send statistics
-                self.stats.bytes_sent += len(data)
-                self.stats.messages_sent += 1
-        
+
+                # Add to buffer
+                recv_buffer += chunk
+
+                # Process all complete messages in buffer
+                while len(recv_buffer) >= 2:
+                    # Read length prefix
+                    msg_length = struct.unpack('!H', recv_buffer[:2])[0]
+
+                    # Check if we have the complete message
+                    if len(recv_buffer) < 2 + msg_length:
+                        break  # Wait for more data
+
+                    # Extract message
+                    message = recv_buffer[2:2+msg_length]
+                    recv_buffer = recv_buffer[2+msg_length:]
+
+                    # Update receive statistics
+                    self.stats.bytes_received += len(message)
+                    self.stats.messages_received += 1
+
+                    # Echo message back with length prefix
+                    framed_msg = struct.pack('!H', len(message)) + message
+                    writer.write(framed_msg)
+                    await writer.drain()
+
+                    # Update send statistics
+                    self.stats.bytes_sent += len(message)
+                    self.stats.messages_sent += 1
+
         except asyncio.CancelledError:
             self.logger.debug(f"Connection to {client_addr} cancelled")
         except Exception as e:
             self.logger.error(f"Error handling client {client_addr}: {e}")
-        
+
         finally:
             # Clean up connection
             self._connections.discard(writer)
             self.stats.connections_active -= 1
             self.stats.connections_closed += 1
-            
+
             writer.close()
             await writer.wait_closed()
-            
+
             self.logger.debug(f"Connection to {client_addr} closed")
     
     def get_stats(self) -> Dict[str, Any]:
