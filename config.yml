@@ -1,0 +1,58 @@
+# CongestionSim Configuration File
+# TCP/KCP Network Congestion Benchmark System Configuration
+
+# Test timing parameters
+duration_sec: 60          # Main test duration in seconds
+warmup_sec: 10            # Warmup period before measurements start
+cooldown_sec: 5           # Cooldown period after test ends
+
+# Traffic generation parameters
+payload_bytes: 1024       # Size of each data payload in bytes
+target_goodput_mbps: 20.0 # Target application layer throughput in Mbps
+rtt_probe_interval_ms: 100 # Interval between RTT probe packets in milliseconds
+
+# Network configuration
+server_port: 9000         # Server listening port
+relay_port: 9001          # Relay (NetEm) port
+client_bind_port: 0       # Client bind port (0 for random)
+
+# KCP protocol configuration
+kcp:
+  mtu: 1400               # Maximum Transmission Unit
+  snd_wnd: 128           # Send window size
+  rcv_wnd: 512           # Receive window size
+  
+  # KCP Normal mode parameters
+  normal:
+    nodelay: 0            # Disable nodelay for normal mode
+    interval: 40          # Update interval in milliseconds
+    resend: 0             # Fast resend disabled
+    nc: 0                 # Congestion control enabled
+  
+  # KCP Fast mode parameters  
+  fast:
+    nodelay: 1            # Enable nodelay for fast mode
+    interval: 10          # Faster update interval
+    resend: 2             # Fast resend after 2 ACKs
+    nc: 1                 # Congestion control disabled
+
+# Packet capture configuration
+capture:
+  interface: "lo"         # Network interface to capture on (loopback for single-machine testing)
+  include_eth_header: true # Include ethernet header in wire bytes calculation
+  filter_expression: ""   # BPF filter expression (empty for default filtering)
+
+# Test matrix configuration
+matrix:
+  # Simulated one-way delays in milliseconds
+  delays_ms: [10, 100]
+  
+  # Packet loss rates (0.0 = 0%, 0.05 = 5%)
+  losses: [0.0, 0.05]
+  
+  # Protocols to test
+  protos: ["TCP", "KCP_NORMAL", "KCP_FAST"]
+
+# System monitoring
+cpu_sample_interval_ms: 500  # CPU sampling interval in milliseconds
+log_level: "INFO"           # Logging level: DEBUG, INFO, WARNING, ERROR

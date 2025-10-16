@@ -1,0 +1,10 @@
+uvloop>=0.19.0           # Linux asyncio acceleration (required, not optional)
+psutil>=5.9.0            # CPU measurement
+scapy>=2.5.0             # pcap capture and parsing (Linux priority choice)
+pydantic>=2.0.0,<2.8.0   # Configuration validation
+pandas>=2.0.0            # Results aggregation
+openpyxl>=3.1.0          # Excel output
+PyYAML>=6.0.0            # YAML configuration file parsing
+numpy>=1.24.0            # Statistical calculations
+pytest>=7.0.0            # Testing framework
+black>=23.0.0            # Code formatting
