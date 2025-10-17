@@ -176,22 +176,72 @@ class ReportGenerator:
         return pd.DataFrame(data, columns=['項目', '值'])
     
     def _create_config_dataframe(self, config) -> pd.DataFrame:
-        """Create configuration DataFrame."""
+        """Create configuration DataFrame with all config parameters organized in groups."""
         data = [
+            # === 測試時間參數 ===
+            ['=== 測試時間參數 ===', ''],
             ['測試持續時間(秒)', config.duration_sec],
             ['預熱時間(秒)', config.warmup_sec],
             ['冷卻時間(秒)', config.cooldown_sec],
+            ['', ''],  # 空行分隔
+
+            # === 流量生成參數 ===
+            ['=== 流量生成參數 ===', ''],
             ['載荷大小(位元組)', config.payload_bytes],
             ['目標吞吐率(Mbps)', config.target_goodput_mbps],
             ['RTT探針間隔(ms)', config.rtt_probe_interval_ms],
-            ['CPU取樣間隔(ms)', config.cpu_sample_interval_ms],
+            ['', ''],
+
+            # === 網路配置 ===
+            ['=== 網路配置 ===', ''],
+            ['伺服器埠', config.server_port],
+            ['轉接器埠', config.relay_port],
+            ['客戶端綁定埠', f'{config.client_bind_port} (0表示隨機)'],
+            ['', ''],
+
+            # === KCP 協定配置 ===
+            ['=== KCP 協定配置 ===', ''],
+            ['MTU (最大傳輸單元)', config.kcp.mtu],
+            ['傳送窗口大小', config.kcp.snd_wnd],
+            ['接收窗口大小', config.kcp.rcv_wnd],
+            ['', ''],
+
+            # === KCP Normal 模式參數 ===
+            ['=== KCP Normal 模式參數 ===', ''],
+            ['nodelay', config.kcp.normal.nodelay],
+            ['interval (ms)', config.kcp.normal.interval],
+            ['resend (快速重傳)', config.kcp.normal.resend],
+            ['nc (流控開關)', config.kcp.normal.nc],
+            ['', ''],
+
+            # === KCP Fast 模式參數 ===
+            ['=== KCP Fast 模式參數 ===', ''],
+            ['nodelay', config.kcp.fast.nodelay],
+            ['interval (ms)', config.kcp.fast.interval],
+            ['resend (快速重傳)', config.kcp.fast.resend],
+            ['nc (流控開關)', config.kcp.fast.nc],
+            ['', ''],
+
+            # === 封包擷取配置 ===
+            ['=== 封包擷取配置 ===', ''],
             ['網路介面', config.capture.interface],
-            ['包含乙太網標頭', config.capture.include_eth_header],
+            ['包含乙太網標頭', '是' if config.capture.include_eth_header else '否'],
+            ['BPF過濾表達式', config.capture.filter_expression or '(無)'],
+            ['', ''],
+
+            # === 測試矩陣 ===
+            ['=== 測試矩陣 ===', ''],
             ['測試延遲(ms)', ', '.join(map(str, config.matrix.delays_ms))],
             ['測試丟包率', ', '.join(f'{l:.1%}' for l in config.matrix.losses)],
             ['測試協定', ', '.join(p.value for p in config.matrix.protos)],
+            ['', ''],
+
+            # === 系統監控 ===
+            ['=== 系統監控 ===', ''],
+            ['CPU取樣間隔(ms)', config.cpu_sample_interval_ms],
+            ['日誌層級', config.log_level.value],
         ]
-        
+
         return pd.DataFrame(data, columns=['設定項目', '值'])
     
     def _create_protocol_comparison_dataframe(self, results: List[TestResult]) -> pd.DataFrame:
@@ -258,14 +308,61 @@ class ReportGenerator:
         config = test_suite.config
         content.append("## 測試設定")
         content.append("")
+
+        # 測試時間與流量參數
+        content.append("### 測試時間與流量參數")
+        content.append("")
         content.append("| 設定項目 | 值 |")
         content.append("|---------|-----|")
         content.append(f"| 測試持續時間 | {config.duration_sec} 秒 |")
         content.append(f"| 預熱時間 | {config.warmup_sec} 秒 |")
+        content.append(f"| 冷卻時間 | {config.cooldown_sec} 秒 |")
         content.append(f"| 載荷大小 | {format_bytes(config.payload_bytes)} |")
         content.append(f"| 目標吞吐率 | {config.target_goodput_mbps} Mbps |")
+        content.append(f"| RTT探針間隔 | {config.rtt_probe_interval_ms} ms |")
+        content.append("")
+
+        # 網路配置
+        content.append("### 網路配置")
+        content.append("")
+        content.append("| 設定項目 | 值 |")
+        content.append("|---------|-----|")
+        content.append(f"| 伺服器埠 | {config.server_port} |")
+        content.append(f"| 轉接器埠 | {config.relay_port} |")
+        content.append(f"| 客戶端綁定埠 | {config.client_bind_port} (0表示隨機) |")
+        content.append(f"| 擷取網路介面 | {config.capture.interface} |")
+        content.append(f"| 包含乙太網標頭 | {'是' if config.capture.include_eth_header else '否'} |")
+        content.append("")
+
+        # KCP 協定配置
+        content.append("### KCP 協定配置")
+        content.append("")
+        content.append("| 設定項目 | 值 |")
+        content.append("|---------|-----|")
+        content.append(f"| MTU | {config.kcp.mtu} |")
+        content.append(f"| 傳送窗口 | {config.kcp.snd_wnd} |")
+        content.append(f"| 接收窗口 | {config.kcp.rcv_wnd} |")
+        content.append(f"| Normal模式 | nodelay={config.kcp.normal.nodelay}, interval={config.kcp.normal.interval}, resend={config.kcp.normal.resend}, nc={config.kcp.normal.nc} |")
+        content.append(f"| Fast模式 | nodelay={config.kcp.fast.nodelay}, interval={config.kcp.fast.interval}, resend={config.kcp.fast.resend}, nc={config.kcp.fast.nc} |")
+        content.append("")
+
+        # 測試矩陣
+        content.append("### 測試矩陣")
+        content.append("")
+        content.append("| 設定項目 | 值 |")
+        content.append("|---------|-----|")
         content.append(f"| 測試延遲 | {', '.join(map(str, config.matrix.delays_ms))} ms |")
         content.append(f"| 測試丟包率 | {', '.join(f'{l:.1%}' for l in config.matrix.losses)} |")
+        content.append(f"| 測試協定 | {', '.join(p.value for p in config.matrix.protos)} |")
+        content.append("")
+
+        # 系統監控
+        content.append("### 系統監控")
+        content.append("")
+        content.append("| 設定項目 | 值 |")
+        content.append("|---------|-----|")
+        content.append(f"| CPU取樣間隔 | {config.cpu_sample_interval_ms} ms |")
+        content.append(f"| 日誌層級 | {config.log_level.value} |")
         content.append("")
         
         # Detailed results table
