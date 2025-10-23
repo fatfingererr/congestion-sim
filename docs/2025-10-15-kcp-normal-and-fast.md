@@ -8,6 +8,18 @@ KCP（KCP Protocol）是一個基於 UDP 的可靠傳輸協定，由 skywind3000
 
 ### 發送機制 `flush`
 
+UDP 本身只有 **封包 (Packet)** 的概念，但為了做到可靠傳輸，KCP 自己定義了 **資料段 (segment)**：
+- 每個 segment 有自己的 序號、ACK、timestamp 等欄位。
+- 多個 segment 可以被封裝在一個 UDP packet 裡，平攤 header 的傳輸開銷，一起一次發送 (flush)。
+- 在丟包的情況下，KCP 不會整個封包重傳，而是會挑漏的 segment 打包，也可能會和新的一起打包。
+
+所以：
+- UDP packet：一次發出去的實體封包。
+- KCP segment：邏輯上的傳輸單位（KCP 的“分段”）。
+- 可能一個 UDP packet 裡裝很多 KCP segment。
+
+而其中發送的流程為：
+
 1. 發送 ACK
     - 把收到但還沒回覆的 ACK，一次性丟給對方。
     - 這樣對方就知道哪些封包已經收到了。
