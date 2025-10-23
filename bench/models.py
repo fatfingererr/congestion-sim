@@ -36,11 +36,53 @@ class KCPModeParams(BaseModel):
 
 
 class KCPConfig(BaseModel):
-    """KCP protocol configuration."""
-    mtu: int = Field(default=1400, ge=576, le=9000, description="Maximum transmission unit")
+    """
+    KCP protocol configuration.
+
+    This class defines all configuration parameters for the KCP reliable UDP protocol.
+
+    Attributes:
+        mtu: Maximum Transmission Unit in bytes.
+            - Valid range: 52-9000 bytes
+            - Recommended: >= 576 bytes (RFC 791 standard)
+            - Values < 576 will trigger efficiency warnings
+            - Available data space = MTU - 52 bytes (protocol headers)
+
+        snd_wnd: Send window size in segments (1-32768)
+        rcv_wnd: Receive window size in segments (1-32768)
+        normal: KCP Normal mode parameters (default: low latency optimization off)
+        fast: KCP Fast mode parameters (default: low latency optimization on)
+
+    MTU Selection Guidelines:
+        - For small packets (60-70 bytes): Use MTU=128 (76 bytes data, 59% efficiency)
+        - For standard use: Use MTU=1400-1500 (1348-1448 bytes data, 96% efficiency)
+        - For constrained networks: Use MTU=576 (524 bytes data, 91% efficiency)
+
+    Examples:
+        >>> # Standard configuration
+        >>> config = KCPConfig(mtu=1400, snd_wnd=128, rcv_wnd=512)
+
+        >>> # Small packet configuration (triggers warning)
+        >>> config = KCPConfig(mtu=128, snd_wnd=256, rcv_wnd=1024)
+
+        >>> # Calculate efficiency
+        >>> from bench.kcp_adapter import calculate_mtu_efficiency
+        >>> metrics = calculate_mtu_efficiency(config.mtu)
+        >>> print(f"Efficiency: {metrics['efficiency_percent']:.1f}%")
+
+    Warnings:
+        Setting MTU < 576 bytes will trigger a UserWarning with detailed efficiency
+        analysis. This is allowed but not recommended for production use.
+    """
+    mtu: int = Field(
+        default=1400,
+        ge=52,  # Absolute minimum: KCP(24) + UDP(8) + IPv4(20)
+        le=9000,
+        description="Maximum transmission unit (RFC 791 recommends >= 576 bytes)"
+    )
     snd_wnd: int = Field(default=128, ge=1, le=32768, description="Send window size")
     rcv_wnd: int = Field(default=512, ge=1, le=32768, description="Receive window size")
-    
+
     normal: KCPModeParams = Field(
         default=KCPModeParams(nodelay=0, interval=40, resend=0, nc=0),
         description="Normal mode parameters"
@@ -49,6 +91,51 @@ class KCPConfig(BaseModel):
         default=KCPModeParams(nodelay=1, interval=10, resend=2, nc=1),
         description="Fast mode parameters"
     )
+
+    @validator('mtu')
+    def validate_mtu_with_warning(cls, v):
+        """
+        Validate MTU value with efficiency warnings.
+
+        Absolute minimum: 52 bytes (protocol headers)
+        Recommended minimum: 576 bytes (RFC 791 standard)
+        """
+        MIN_MTU = 52  # KCP(24) + UDP(8) + IPv4(20)
+        RECOMMENDED_MIN_MTU = 576  # RFC 791 standard
+
+        if v < MIN_MTU:
+            raise ValueError(
+                f"MTU must be at least {MIN_MTU} bytes (minimum protocol headers). "
+                f"Got {v} bytes. KCP requires: 24 bytes header, UDP: 8 bytes, IPv4: 20 bytes."
+            )
+
+        if v < RECOMMENDED_MIN_MTU:
+            import warnings
+            available_data = v - MIN_MTU
+            overhead_ratio = MIN_MTU / available_data if available_data > 0 else float('inf')
+            efficiency_percent = (available_data / v) * 100 if v > 0 else 0
+
+            warnings.warn(
+                f"\n"
+                f"MTU {v} bytes is below RFC 791 recommended minimum ({RECOMMENDED_MIN_MTU} bytes)\n"
+                f"\n"
+                f"Efficiency Analysis:\n"
+                f"  - Available data space: {available_data} bytes\n"
+                f"  - Protocol overhead: {overhead_ratio:.2f}x ({overhead_ratio*100:.0f}%)\n"
+                f"  - Transmission efficiency: {efficiency_percent:.1f}%\n"
+                f"\n"
+                f"Impact:\n"
+                f"  - High protocol overhead reduces effective throughput\n"
+                f"  - Large files require extensive fragmentation\n"
+                f"  - Increased CPU usage for packet processing\n"
+                f"  - May encounter network compatibility issues\n"
+                f"\n"
+                f"This configuration is NOT recommended for production use unless specifically required.\n",
+                UserWarning,
+                stacklevel=2
+            )
+
+        return v
 
 
 class CaptureConfig(BaseModel):

@@ -277,7 +277,81 @@ class ReportGenerator:
             })
         
         return pd.DataFrame(comparison_data)
-    
+
+    def _create_mtu_analysis_section(self, config) -> str:
+        """
+        Create MTU efficiency analysis section for Markdown reports.
+
+        Args:
+            config: Test configuration
+
+        Returns:
+            Markdown formatted MTU analysis section
+        """
+        from .kcp_adapter import calculate_mtu_efficiency
+
+        mtu = config.kcp.mtu
+        metrics = calculate_mtu_efficiency(mtu)
+
+        content = []
+        content.append("### MTU 效能分析")
+        content.append("")
+        content.append("| 項目 | 值 |")
+        content.append("|-----|-----|")
+        content.append(f"| 設定 MTU | {metrics['mtu']} bytes |")
+        content.append(f"| 協定標頭開銷 | {metrics['header_bytes']} bytes (KCP:24 + UDP:8 + IPv4:20) |")
+        content.append(f"| 可用資料空間 | {metrics['available_bytes']} bytes |")
+        content.append(f"| 傳輸效率 | {metrics['efficiency_percent']:.1f}% |")
+        content.append(f"| 協定開銷比 | {metrics['overhead_ratio']:.2f}x ({metrics['overhead_percent']:.0f}%) |")
+        content.append(f"| 1KB 資料分片數 | {metrics['fragments_per_kb']} segments |")
+        content.append("")
+
+        # Add warnings if any
+        if metrics['warnings']:
+            content.append("**警告**:")
+            content.append("")
+            for warning in metrics['warnings']:
+                content.append(f"- {warning}")
+            content.append("")
+
+        # Add efficiency interpretation
+        if metrics['efficiency_percent'] >= 90:
+            content.append("**效率評級：優秀** - 此 MTU 設定提供高效的資料傳輸。")
+        elif metrics['efficiency_percent'] >= 70:
+            content.append("**效率評級：良好** - 此 MTU 設定提供可接受的效率。")
+        elif metrics['efficiency_percent'] >= 50:
+            content.append("**效率評級：中等** - 協定開銷較高，建議評估是否可提高 MTU。")
+        else:
+            content.append("**效率評級：不佳** - 協定開銷過高，嚴重影響傳輸效率。")
+
+        content.append("")
+
+        # Add comparison with standard MTU if non-standard
+        if mtu < 576:
+            standard_metrics = calculate_mtu_efficiency(576)
+            content.append("**與 RFC 791 標準 MTU (576 bytes) 比較**:")
+            content.append("")
+            content.append("| 項目 | 當前 MTU | 標準 MTU | 差異 |")
+            content.append("|-----|----------|----------|------|")
+            content.append(
+                f"| 可用資料空間 | {metrics['available_bytes']} B | "
+                f"{standard_metrics['available_bytes']} B | "
+                f"{((metrics['available_bytes'] / standard_metrics['available_bytes']) - 1) * 100:+.0f}% |"
+            )
+            content.append(
+                f"| 傳輸效率 | {metrics['efficiency_percent']:.1f}% | "
+                f"{standard_metrics['efficiency_percent']:.1f}% | "
+                f"{metrics['efficiency_percent'] - standard_metrics['efficiency_percent']:+.1f}% |"
+            )
+            content.append(
+                f"| 1KB 分片數 | {metrics['fragments_per_kb']} | "
+                f"{standard_metrics['fragments_per_kb']} | "
+                f"{((metrics['fragments_per_kb'] / standard_metrics['fragments_per_kb']) - 1) * 100:+.0f}% |"
+            )
+            content.append("")
+
+        return "\n".join(content)
+
     def _generate_markdown_content(self, test_suite: TestSuite) -> str:
         """Generate Markdown report content."""
         content = []
@@ -345,6 +419,10 @@ class ReportGenerator:
         content.append(f"| Normal模式 | nodelay={config.kcp.normal.nodelay}, interval={config.kcp.normal.interval}, resend={config.kcp.normal.resend}, nc={config.kcp.normal.nc} |")
         content.append(f"| Fast模式 | nodelay={config.kcp.fast.nodelay}, interval={config.kcp.fast.interval}, resend={config.kcp.fast.resend}, nc={config.kcp.fast.nc} |")
         content.append("")
+
+        # MTU 效能分析
+        mtu_analysis = self._create_mtu_analysis_section(config)
+        content.append(mtu_analysis)
 
         # 測試矩陣
         content.append("### 測試矩陣")
