@@ -2,25 +2,44 @@
 # TCP/KCP Network Congestion Benchmark System Configuration
 
 # Test timing parameters
-duration_sec: 15          # Main test duration in seconds (3 minutes)
+duration_sec: 60          # Main test duration in seconds (3 minutes)
 warmup_sec: 10            # Warmup period before measurements start
 cooldown_sec: 5           # Cooldown period after test ends
 
 # Traffic generation parameters
-payload_bytes: 1024       # Size of each data payload in bytes
+payload_bytes: 100         # Size of each data payload in bytes
 target_goodput_mbps: 20.0 # Target application layer throughput in Mbps
 rtt_probe_interval_ms: 100 # Interval between RTT probe packets in milliseconds
 
 # Network configuration
-server_port: 9010         # Server listening port
-relay_port: 9011          # Relay (NetEm) port
+server_port: 9020         # Server listening port
+relay_port: 9021          # Relay (NetEm) port
 client_bind_port: 0       # Client bind port (0 for random)
 
 # KCP protocol configuration
 kcp:
-  mtu: 1400               # Maximum Transmission Unit
-  snd_wnd: 128           # Send window size
-  rcv_wnd: 512           # Receive window size
+  # Maximum Transmission Unit (MTU) - Size of each KCP packet
+  #
+  # Valid range: 52-9000 bytes
+  # Recommended: >= 576 bytes (RFC 791 standard)
+  #
+  # MTU Selection Guide:
+  #   • 1400-1500: Standard, optimal efficiency (96%+), recommended for most scenarios
+  #   • 576: RFC 791 minimum, high efficiency (91%), guaranteed compatibility
+  #   • 256: Constrained networks, moderate efficiency (80%)
+  #   • 128: Small packets support, lower efficiency (59%), use for 60-70 byte payloads
+  #   • 52-127: Extreme cases only, very low efficiency, NOT recommended
+  #
+  # Efficiency Comparison:
+  #   MTU=1400: 1348 bytes data, 96.3% efficiency, 1 segment per 1KB
+  #   MTU=576:  524 bytes data,  91.0% efficiency, 2 segments per 1KB
+  #   MTU=128:  76 bytes data,   59.4% efficiency, 14 segments per 1KB
+  #
+  # Note: MTU < 576 will trigger efficiency warnings but is allowed for special use cases
+  mtu: 1400
+
+  snd_wnd: 128           # Send window size (1-32768 segments)
+  rcv_wnd: 512           # Receive window size (1-32768 segments)
   
   # KCP Normal mode parameters
   normal:
@@ -33,7 +52,7 @@ kcp:
   fast:
     nodelay: 1            # Enable nodelay for fast mode
     interval: 10          # Faster update interval
-    resend: 2             # Fast resend after 2 ACKs
+    resend: 1             # Fast resend after how many ACKs
     nc: 1                 # Congestion control disabled
 
 # Packet capture configuration
@@ -51,7 +70,7 @@ matrix:
   losses: [0.0, 0.05]
   
   # Protocols to test
-  protos: ["TCP", "KCP_NORMAL", "KCP_FAST"]
+  protos: ["KCP_NORMAL", "KCP_FAST"]
 
 # System monitoring
 cpu_sample_interval_ms: 500  # CPU sampling interval in milliseconds

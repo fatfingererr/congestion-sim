@@ -66,6 +66,10 @@ while [[ $# -gt 0 ]]; do
             DRY_RUN=1
             shift
             ;;
+        -y|--yes)
+            AUTO_YES=1
+            shift
+            ;;
         -h|--help)
             echo "Usage: $0 [OPTIONS]"
             echo ""
@@ -77,6 +81,7 @@ while [[ $# -gt 0 ]]; do
             echo "  --only-losses LIST    Only test specified loss rates (e.g., '0.0 0.05')"
             echo "  --repeat N            Repeat each test N times"
             echo "  --dry-run             Show what would be run without executing"
+            echo "  -y, --yes             Auto-confirm execution (non-interactive mode)"
             echo "  -h, --help            Show this help message"
             exit 0
             ;;
@@ -138,8 +143,8 @@ prepare_output() {
     RUN_DIR="${OUTPUT_DIR}/${RUN_ID}"
     mkdir -p "$RUN_DIR"/{csv,logs,raw_pcaps}
     
-    # Create main output directories if they don't exist
-    mkdir -p "${OUTPUT_DIR}"/{csv,logs,raw_pcaps}
+    # Note: Global output directories are no longer created
+    # All outputs should go to run-specific directories
     
     log_info "Output directory: $RUN_DIR"
 }
@@ -314,14 +319,16 @@ main() {
     show_config
     echo
     
-    # Confirm execution unless dry run
-    if [ -z "$DRY_RUN" ]; then
+    # Confirm execution unless dry run or auto-yes
+    if [ -z "$DRY_RUN" ] && [ -z "$AUTO_YES" ]; then
         read -p "Proceed with benchmark execution? [y/N] " -n 1 -r
         echo
         if [[ ! $REPLY =~ ^[Yy]$ ]]; then
             log_info "Execution cancelled by user"
             exit 0
         fi
+    elif [ -n "$AUTO_YES" ]; then
+        log_info "Auto-confirm enabled, proceeding with execution..."
     fi
     
     # Execute benchmark
