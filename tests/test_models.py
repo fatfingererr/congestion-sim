@@ -55,12 +55,79 @@ class TestKCPConfig:
     
     def test_invalid_mtu(self):
         """Test invalid MTU values."""
+        # Test absolute minimum (below protocol header size)
         with pytest.raises(ValueError):
-            KCPConfig(mtu=500)  # Too low
-        
+            KCPConfig(mtu=51)  # Too low - below KCP+UDP+IP headers (52 bytes)
+
+        with pytest.raises(ValueError):
+            KCPConfig(mtu=20)  # Way too low
+
+        # Test maximum
         with pytest.raises(ValueError):
             KCPConfig(mtu=10000)  # Too high
-    
+
+        with pytest.raises(ValueError):
+            KCPConfig(mtu=15000)  # Way too high
+
+    def test_mtu_below_rfc_standard_triggers_warning(self):
+        """Test that MTU below 576 bytes triggers a warning but is still valid."""
+        import warnings
+
+        # Test MTU=128 (below RFC 791 standard but above absolute minimum)
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            config = KCPConfig(mtu=128)
+
+            # Should issue exactly one warning
+            assert len(w) == 1
+            assert issubclass(w[0].category, UserWarning)
+
+            # Warning message should mention RFC 791 and efficiency
+            warning_msg = str(w[0].message)
+            assert "RFC 791" in warning_msg
+            assert "576" in warning_msg
+            assert "76 bytes" in warning_msg  # Available data for MTU=128
+
+            # Configuration should still be valid
+            assert config.mtu == 128
+
+    def test_mtu_at_rfc_standard_no_warning(self):
+        """Test that MTU at or above 576 bytes does not trigger warning."""
+        import warnings
+
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+
+            # MTU=576 should not trigger warning
+            config_576 = KCPConfig(mtu=576)
+            assert len(w) == 0
+            assert config_576.mtu == 576
+
+            # MTU=1400 should not trigger warning
+            config_1400 = KCPConfig(mtu=1400)
+            assert len(w) == 0
+            assert config_1400.mtu == 1400
+
+    def test_mtu_boundary_values(self):
+        """Test MTU boundary values comprehensively."""
+        import warnings
+
+        # Valid MTU values that should work
+        valid_mtus = [52, 53, 64, 128, 256, 575, 576, 1400, 1500, 9000]
+
+        for mtu in valid_mtus:
+            with warnings.catch_warnings(record=True):
+                warnings.simplefilter("always")
+                config = KCPConfig(mtu=mtu)
+                assert config.mtu == mtu
+
+        # Invalid MTU values that should raise ValueError
+        invalid_mtus = [0, 1, 20, 51, 9001, 10000, 65536]
+
+        for mtu in invalid_mtus:
+            with pytest.raises(ValueError):
+                KCPConfig(mtu=mtu)
+
     def test_invalid_window_sizes(self):
         """Test invalid window sizes."""
         with pytest.raises(ValueError):
