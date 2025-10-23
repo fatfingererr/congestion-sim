@@ -566,11 +566,11 @@ async def main():
             logging.error(f"Available interfaces: {available}")
             sys.exit(1)
         
-        # Ensure output directories exist
+        # Ensure pcap directory exists (run-specific directory passed via --pcap-dir)
         pcap_dir = args.pcap_dir or "results/raw_pcaps"
         ensure_directory(pcap_dir)
-        ensure_directory("results/logs")
-        ensure_directory("results/csv")
+        # Note: logs and csv directories are now created within run-specific directories
+
 
         # Create and run orchestrator
         orchestrator = TestOrchestrator(config, pcap_dir=pcap_dir)
